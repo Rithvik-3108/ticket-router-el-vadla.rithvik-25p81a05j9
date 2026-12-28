@@ -11,7 +11,14 @@ import torch
 import yaml
 
 from torch import nn
-from sklearn.metrics import accuracy_score, f1_score
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    roc_auc_score,
+    confusion_matrix,
+)
 from sklearn.model_selection import train_test_split
 
 from src.features import Featurizer
@@ -39,10 +46,11 @@ def batches(xs, ys, size, shuffle=True, rng=None):
 
 
 def evaluate(model, xs, ys, size=512):
-    """Evaluate model and return accuracy and macro F1."""
+    """Calculate classification metrics and confusion matrix."""
 
     model.eval()
     predictions = []
+    probabilities = []
 
     with torch.no_grad():
         for start in range(0, len(xs), size):
@@ -55,17 +63,51 @@ def evaluate(model, xs, ys, size=512):
                 logits.argmax(dim=1).tolist()
             )
 
-    accuracy = accuracy_score(ys, predictions)
+            probabilities.extend(
+                torch.softmax(logits, dim=1).cpu().numpy().tolist()
+            )
 
-    macro_f1 = f1_score(
+    probabilities = np.array(probabilities)
+
+    metrics = {
+        "accuracy": accuracy_score(ys, predictions),
+
+        "macro_precision": precision_score(
+            ys, predictions, average="macro", zero_division=0
+        ),
+
+        "macro_recall": recall_score(
+            ys, predictions, average="macro", zero_division=0
+        ),
+
+        "macro_f1": f1_score(
+            ys, predictions, average="macro", zero_division=0
+        ),
+
+        "weighted_precision": precision_score(
+            ys, predictions, average="weighted", zero_division=0
+        ),
+
+        "weighted_recall": recall_score(
+            ys, predictions, average="weighted", zero_division=0
+        ),
+
+        "roc_auc_macro": roc_auc_score(
+            ys,
+            probabilities,
+            labels=np.arange(probabilities.shape[1]),
+            multi_class="ovr",
+            average="macro"
+        )
+    }
+
+    cm = confusion_matrix(
         ys,
         predictions,
-        average="macro",
-        zero_division=0
+        labels=np.arange(probabilities.shape[1])
     )
 
-    return accuracy, macro_f1
-
+    return metrics, cm
 
 def main():
 
@@ -309,11 +351,10 @@ def main():
 
             train_loss = total_loss / len(X_train)
 
-            val_accuracy, val_macro_f1 = evaluate(
-                model,
-                X_val,
-                y_val
-            )
+            val_metrics, _ = evaluate(model, X_val, y_val)
+
+            val_accuracy = val_metrics["accuracy"]
+            val_macro_f1 = val_metrics["macro_f1"]
 
             mlflow.log_metrics({
                 "train_loss": train_loss,
@@ -341,11 +382,14 @@ def main():
         model.load_state_dict(best_state)
         model.eval()
 
-        final_accuracy, final_macro_f1 = evaluate(
+        test_metrics, test_cm = evaluate(
             model,
             X_test,
             y_test
         )
+
+        final_accuracy = test_metrics["accuracy"]
+        final_macro_f1 = test_metrics["macro_f1"]
 
         final_loss = train_loss
 
@@ -410,8 +454,7 @@ def main():
         metrics_dir.mkdir(parents=True, exist_ok=True)
 
         metrics = {
-            "accuracy": final_accuracy,
-            "macro_f1": final_macro_f1,
+            **test_metrics,
             "train_loss": final_loss,
             "train_seconds": train_seconds,
             "class_weighting": use_class_weights,
@@ -428,6 +471,27 @@ def main():
         mlflow.log_metric(
             "train_seconds",
             train_seconds
+        )
+
+        # Log final test evaluation metrics
+        mlflow.log_metrics({
+            f"test_{key}": float(value)
+            for key, value in test_metrics.items()
+        })
+
+        confusion_data = {
+            "labels": labels,
+            "matrix": test_cm.tolist()
+        }
+
+        with open(
+            metrics_dir / "fasttext_confusion_matrix.json", "w"
+        ) as file:
+            json.dump(confusion_data, file, indent=2)
+
+        mlflow.log_dict(
+            confusion_data,
+            "confusion_matrix.json"
         )
 
         print("\nTraining completed!")

@@ -1,5 +1,10 @@
 {
   "accuracy": 0.5586093493070238,
+  "macro_precision": 0.6582926041692853,
+  "macro_recall": 0.47072309204867957,
   "macro_f1": 0.49571954685422126,
-  "train_seconds": 27.053921699523926
+  "weighted_precision": 0.5936422681863888,
+  "weighted_recall": 0.5586093493070238,
+  "roc_auc_macro": 0.8476146305533511,
+  "train_seconds": 25.53913426399231
 }
